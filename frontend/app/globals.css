@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+:root {
+  --resq-blue: #0b5ed7;
+  --resq-blue-dark: #084298;
+  --resq-red: #dc2626;
+  --resq-red-dark: #b91c1c;
+  --resq-bg: #f8fafc;
+}
+
+html,
+body {
+  background-color: var(--resq-bg);
+  color: #0f172a;
+}
+
+/* Ensure Leaflet map tiles and controls stay cleanly layered */
+.leaflet-container {
+  font-family: inherit;
+  z-index: 10;
+}

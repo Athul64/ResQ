@@ -1,0 +1,112 @@
+"""FastAPI entrypoint for the ResQ emergency assistance backend."""
+
+from __future__ import annotations
+
+import json
+from typing import AsyncIterator, Optional
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from agents.crew import list_agent_profiles
+from config import get_settings
+from graph.workflow import MEDICAL_DISCLAIMER, stream_assessment
+from tools.speech import transcribe_audio_bytes
+
+settings = get_settings()
+
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    description=(
+        "Informational medical emergency-support API powered by LangGraph, "
+        "CrewAI, LangChain, and ChromaDB. Not a medical diagnostic system."
+    ),
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AssessRequest(BaseModel):
+    """Input payload for POST /assess."""
+
+    text: str = Field(..., min_length=1, max_length=4000, description="Symptom description.")
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+
+
+@app.get("/health")
+async def health_check() -> dict:
+    """Return backend health and active integration mode."""
+    return {
+        "status": "ok",
+        "service": "resq-backend",
+        "version": settings.app_version,
+        "mock_llm": settings.use_mock_llm,
+        "llm_provider": settings.llm_provider,
+        "llm_model": settings.llm_model,
+        "speech_to_text_provider": settings.speech_to_text_provider,
+        "agents": list_agent_profiles(),
+    }
+
+
+@app.post("/assess")
+async def assess_symptoms(payload: AssessRequest) -> StreamingResponse:
+    """Stream emergency assessment events as newline-delimited JSON (NDJSON)."""
+    clean_text = payload.text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=422, detail="Symptom description cannot be empty.")
+
+    async def event_generator() -> AsyncIterator[str]:
+        try:
+            async for event in stream_assessment(
+                text=clean_text,
+                lat=payload.lat,
+                lng=payload.lng,
+            ):
+                yield json.dumps(event) + "\n"
+        except Exception:
+            fallback_urgency = {
+                "type": "urgency",
+                "data": {
+                    "level": "urgent",
+                    "message": (
+                        "Unable to complete the assessment. "
+                        "If this may be an emergency, call 112 now."
+                    ),
+                    "red_flags": [],
+                    "uncertainty": "System error occurred during assessment.",
+                    "emergency_number": "112",
+                    "disclaimer": MEDICAL_DISCLAIMER,
+                },
+            }
+            yield json.dumps(fallback_urgency) + "\n"
+            yield json.dumps({"type": "done", "data": None}) + "\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)) -> dict:
+    """Transcribe uploaded voice audio into editable symptom text."""
+    audio_bytes = await file.read()
+    return await transcribe_audio_bytes(
+        audio_bytes=audio_bytes,
+        filename=file.filename or "recording.webm",
+        content_type=file.content_type or "audio/webm",
+    )
