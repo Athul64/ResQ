@@ -129,3 +129,17 @@ def test_hospitals_sorted_by_distance() -> None:
     distances = [h["distance_km"] for h in hospitals]
     assert distances == sorted(distances)
     assert all(h["source"] == "mock" and h["verified"] is False and h["phone"] == "" for h in hospitals)
+
+
+def test_hospitals_endpoint_with_coords_and_area_geocode() -> None:
+    resp_coords = client.get("/hospitals?lat=10.0&lng=76.0")
+    assert resp_coords.status_code == 200
+    data_coords = resp_coords.json()
+    assert len(data_coords["hospitals"]) >= 1
+
+    with patch("main.geocode_location_osm", return_value={"lat": 9.9312, "lng": 76.2673, "display_name": "Kochi, Kerala"}):
+        resp_q = client.get("/hospitals?q=Kochi")
+        assert resp_q.status_code == 200
+        data_q = resp_q.json()
+        assert data_q["location_label"] == "Kochi, Kerala"
+        assert len(data_q["hospitals"]) >= 1

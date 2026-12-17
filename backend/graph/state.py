@@ -60,7 +60,7 @@ class HospitalRecord(BaseModel):
     lng: float
     distance_km: float
     address: str = ""
-    source: Literal["overpass", "mock"] = "mock"
+    source: Literal["overpass", "nominatim", "mock"] = "mock"
     verified: bool = False
 
 

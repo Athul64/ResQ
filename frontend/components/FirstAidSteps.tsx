@@ -11,14 +11,14 @@ interface FirstAidStepsProps {
 export function FirstAidSteps({ firstAid, loading }: FirstAidStepsProps) {
   if (loading && !firstAid) {
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-2 text-blue-700">
+      <section className="animate-fade-up rounded-[2rem] border border-[#2D3B42]/10 bg-white p-6 shadow-sm sm:p-7">
+        <div className="flex items-center gap-2.5 text-[#EF4623]">
           <BookOpen className="h-5 w-5 animate-pulse" aria-hidden="true" />
-          <h2 className="text-lg font-bold text-slate-900">
+          <h2 className="font-serif text-3xl tracking-tight text-[#2D3B42]">
             First-Aid Guidance
           </h2>
         </div>
-        <p className="mt-3 text-sm text-slate-500">
+        <p className="mt-3 text-base text-[#2D3B42]/70">
           Retrieving evidence-grounded first-aid instructions from knowledge base...
         </p>
       </section>
@@ -30,36 +30,36 @@ export function FirstAidSteps({ firstAid, loading }: FirstAidStepsProps) {
   const hasSteps = firstAid.steps && firstAid.steps.length > 0;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-blue-700" aria-hidden="true" />
-          <h2 className="text-lg font-bold text-slate-900">
-            Safe First-Aid Guidance
+    <section className="animate-fade-up rounded-[2rem] border border-[#2D3B42]/10 bg-white p-6 shadow-sm sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2D3B42]/10 pb-4">
+        <div className="flex items-center gap-2.5">
+          <ShieldCheck className="h-5 w-5 text-[#EF4623]" aria-hidden="true" />
+          <h2 className="font-serif text-3xl tracking-tight text-[#2D3B42]">
+            Safe <span className="italic text-[#EF4623]">First-Aid</span> Guidance
           </h2>
         </div>
-        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
+        <span className="rounded-[30px] bg-[#FDF1EE] px-3.5 py-1 text-xs font-semibold text-[#2D3B42]">
           DRAFT – REQUIRES CLINICAL REVIEW
         </span>
       </div>
 
       {hasSteps ? (
-        <ol className="mt-4 space-y-2.5">
+        <ol className="mt-5 space-y-3">
           {firstAid.steps.map((step, index) => (
             <li
               key={`${index}-${step.slice(0, 24)}`}
-              className="flex items-start gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-800"
+              className="flex items-start gap-3.5 rounded-3xl bg-[#FDF1EE]/75 p-4 text-[17px] leading-relaxed text-[#2D3B42]"
             >
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EF4623] text-xs font-bold text-white shadow-sm shadow-[#EF4623]/20">
                 {index + 1}
               </span>
-              <span className="leading-relaxed">{step}</span>
+              <span>{step}</span>
             </li>
           ))}
         </ol>
       ) : (
-        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+        <div className="mt-5 flex items-start gap-3 rounded-3xl border border-amber-200 bg-[#FDF1EE] p-4 text-base text-[#2D3B42]">
+          <AlertCircle className="mt-1 h-5 w-5 shrink-0 text-[#EF4623]" aria-hidden="true" />
           <p>
             {firstAid.unavailable_reason ||
               "Reliable first-aid guidance for these specific symptoms is unavailable in the local knowledge base. Seek professional medical assistance or call 112."}
@@ -68,11 +68,11 @@ export function FirstAidSteps({ firstAid, loading }: FirstAidStepsProps) {
       )}
 
       {firstAid.warnings && firstAid.warnings.length > 0 && (
-        <div className="mt-4 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
-          <p className="text-xs font-bold uppercase tracking-wide text-red-800">
+        <div className="mt-5 rounded-3xl border border-red-200 bg-[#FDF1EE] p-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-red-800">
             What to Avoid
           </p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-red-950">
+          <ul className="mt-2 list-disc space-y-1.5 pl-5 text-base text-[#2D3B42]">
             {firstAid.warnings.map((warning, idx) => (
               <li key={`${idx}-${warning.slice(0, 20)}`}>{warning}</li>
             ))}
@@ -81,18 +81,18 @@ export function FirstAidSteps({ firstAid, loading }: FirstAidStepsProps) {
       )}
 
       {firstAid.sources && firstAid.sources.length > 0 && (
-        <div className="mt-4 border-t border-slate-100 pt-3">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <div className="mt-5 border-t border-[#2D3B42]/10 pt-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#2D3B42]/60">
             Retrieved Knowledge Sources
           </p>
           <ul className="mt-2 space-y-1.5">
             {firstAid.sources.map((src, idx) => (
               <li
                 key={`${src.document}-${idx}`}
-                className="text-xs text-slate-600"
+                className="text-sm text-[#2D3B42]/80"
               >
-                <span className="font-semibold text-slate-800">{src.title}</span>{" "}
-                — <code className="rounded bg-slate-100 px-1 py-0.5">{src.document}</code>
+                <span className="font-semibold text-[#2D3B42]">{src.title}</span>{" "}
+                — <code className="rounded-lg bg-[#FDF1EE] px-2 py-0.5 text-xs">{src.document}</code>
                 {src.section ? ` (${src.section})` : ""}
               </li>
             ))}

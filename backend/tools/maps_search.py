@@ -93,10 +93,11 @@ async def search_nearby_hospitals(
     """.strip()
 
     try:
-        async with httpx.AsyncClient(timeout=OVERPASS_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=6.0) as client:
             response = await client.post(
                 settings.overpass_api_url,
                 data={"data": overpass_query},
+                headers={"User-Agent": "ResQ-Emergency-Support/1.0"},
             )
             response.raise_for_status()
             payload = response.json()
@@ -149,6 +150,73 @@ async def search_nearby_hospitals(
     except Exception:
         pass
 
+    # Fallback 1: OpenStreetMap Nominatim bounded hospital search (~10 km viewbox)
+    try:
+        d_lat = 0.09
+        d_lng = 0.09 / max(0.2, abs(math.cos(math.radians(lat))))
+        viewbox = f"{lng - d_lng},{lat + d_lat},{lng + d_lng},{lat - d_lat}"
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            nom_resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "format": "jsonv2",
+                    "q": "hospital",
+                    "viewbox": viewbox,
+                    "bounded": 1,
+                    "limit": max(limit, 12),
+                    "addressdetails": 1,
+                    "extratags": 1,
+                },
+                headers={"User-Agent": "ResQ-Emergency-Support/1.0"},
+            )
+            nom_resp.raise_for_status()
+            items = nom_resp.json()
+
+        nom_hospitals: List[Dict[str, Any]] = []
+        seen_nom: set[str] = set()
+        for item in items:
+            raw_name = str(item.get("name") or "").strip()
+            display_name = str(item.get("display_name") or "").strip()
+            name = raw_name or (display_name.split(",")[0].strip() if display_name else "")
+            if not name:
+                continue
+            h_lat_f = float(item["lat"])
+            h_lng_f = float(item["lon"])
+            dist = haversine_km(lat, lng, h_lat_f, h_lng_f)
+            if dist > (radius_meters / 1000.0) * 1.25:
+                continue
+            key = f"{name.lower()}::{round(h_lat_f, 3)}::{round(h_lng_f, 3)}"
+            if key in seen_nom:
+                continue
+            seen_nom.add(key)
+
+            extratags = item.get("extratags") or {}
+            phone = str(
+                extratags.get("phone")
+                or extratags.get("contact:phone")
+                or extratags.get("emergency:phone")
+                or ""
+            ).strip()
+            addr = ", ".join(p.strip() for p in display_name.split(",")[1:4] if p.strip())
+            nom_hospitals.append(
+                {
+                    "name": name,
+                    "phone": phone,
+                    "lat": h_lat_f,
+                    "lng": h_lng_f,
+                    "distance_km": dist,
+                    "address": addr,
+                    "source": "nominatim",
+                    "verified": True,
+                }
+            )
+
+        if nom_hospitals:
+            nom_hospitals.sort(key=lambda item: item["distance_km"])
+            return nom_hospitals[:limit]
+    except Exception:
+        pass
+
     return _build_mock_hospitals(lat, lng)[:limit]
 
 
@@ -160,3 +228,30 @@ def find_hospitals_sync_summary(lat: float, lng: float) -> str:
         f"Prepared hospital search near ({lat:.4f}, {lng:.4f}) within 10 km; "
         f"{len(mock_list)} fallback entries ready if Overpass is unreachable."
     )
+
+
+async def geocode_location_osm(query: str) -> Optional[Dict[str, Any]]:
+    """Resolve an area or city name to coordinates using OpenStreetMap Nominatim."""
+    clean_query = (query or "").strip()
+    if not clean_query:
+        return None
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            response = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"format": "json", "limit": 1, "q": clean_query},
+                headers={"User-Agent": "ResQ-Emergency-Support/1.0"},
+            )
+            response.raise_for_status()
+            items = response.json()
+            if not items:
+                return None
+            top = items[0]
+            return {
+                "lat": float(top["lat"]),
+                "lng": float(top["lon"]),
+                "display_name": str(top.get("display_name") or clean_query),
+            }
+    except Exception:
+        return None

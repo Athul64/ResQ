@@ -20,6 +20,7 @@ htmlcov/
 # ChromaDB local persistent vector store
 backend/chroma_db/
 backend/.crewai_data/
+backend/.whisper_cache/
 chroma_db/
 *.sqlite3
 
@@ -36,8 +37,9 @@ yarn-error.log*
 pnpm-debug.log*
 .vercel
 
-# IDE / OS
+# IDE / OS / Logs
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+*.log

@@ -96,12 +96,11 @@ export function SymptomInput({
     const win = window as WindowWithSpeech;
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
 
-    // Start browser Web Speech API as live fallback alongside MediaRecorder when supported
     if (SpeechRec) {
       try {
         const rec = new SpeechRec();
         rec.continuous = true;
-        rec.interimResults = false;
+        rec.interimResults = true;
         rec.lang = "en-US";
         rec.onresult = (event) => {
           const collected: string[] = [];
@@ -197,7 +196,9 @@ export function SymptomInput({
 
     if (speechRecRef.current) {
       setIsRecording(true);
-      setVoiceMessage("Listening with browser speech recognition... Click Stop when finished.");
+      setVoiceMessage(
+        "Listening with browser speech recognition... Click Stop when finished."
+      );
       return;
     }
 
@@ -238,58 +239,63 @@ export function SymptomInput({
   return (
     <form
       onSubmit={handleFormSubmit}
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      className="animate-fade-up-delay flex w-full flex-col justify-between rounded-[2rem] border border-[#2D3B42]/10 bg-white/95 p-6 shadow-xl shadow-[#2D3B42]/5 sm:rounded-[2.5rem] sm:p-8"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label
-          htmlFor="symptom-textarea"
-          className="text-base font-bold text-slate-900"
-        >
-          Describe Symptoms (Text or Voice)
-        </label>
+      <div className="flex flex-1 flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <label
+            htmlFor="symptom-textarea"
+            className="text-base font-bold tracking-tight text-[#2D3B42] sm:text-lg"
+          >
+            Describe Symptoms{" "}
+            <span className="font-serif text-xl italic font-normal text-[#EF4623]">
+              (text or voice)
+            </span>
+          </label>
 
-        <button
-          type="button"
-          onClick={onRequestLocation}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-        >
-          <MapPin className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-          {locationState.status === "granted" && "Location active"}
-          {locationState.status === "locating" && "Locating..."}
-          {locationState.status === "denied" && "Location denied (tap to retry)"}
-          {locationState.status === "unsupported" && "Location unsupported"}
-          {locationState.status === "idle" && "Share location for hospitals"}
-        </button>
+          <button
+            type="button"
+            onClick={onRequestLocation}
+            className="inline-flex items-center gap-2 rounded-[30px] border border-[#2D3B42]/15 bg-[#FDF1EE] px-3.5 py-1.5 text-xs font-semibold text-[#2D3B42] shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-[#f9e4de]"
+          >
+            <MapPin className="h-3.5 w-3.5 text-[#EF4623]" aria-hidden="true" />
+            {locationState.status === "granted" && "Location active"}
+            {locationState.status === "locating" && "Locating..."}
+            {locationState.status === "denied" && "Location denied (retry)"}
+            {locationState.status === "unsupported" && "Location unsupported"}
+            {locationState.status === "idle" && "Share location"}
+          </button>
+        </div>
+
+        <textarea
+          id="symptom-textarea"
+          rows={5}
+          value={text}
+          onChange={(e) => onTextChange(e.target.value)}
+          placeholder="Example: Severe chest pain and sweating, or small burn on finger, or difficulty breathing..."
+          className="mt-4 min-h-[160px] w-full flex-1 resize-none rounded-3xl border border-[#2D3B42]/15 bg-[#FDF1EE]/50 p-4 text-base leading-relaxed text-[#2D3B42] placeholder:text-[#2D3B42]/45 focus:border-[#EF4623] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#EF4623]/10 sm:p-5 sm:text-[18px]"
+        />
+
+        {voiceMessage && (
+          <p className="mt-3 rounded-2xl bg-[#FDF1EE] px-4 py-2 text-xs font-medium text-[#2D3B42] sm:text-sm">
+            {voiceMessage}
+          </p>
+        )}
       </div>
 
-      <textarea
-        id="symptom-textarea"
-        rows={4}
-        value={text}
-        onChange={(e) => onTextChange(e.target.value)}
-        placeholder="Example: Severe chest pain and sweating, or small burn on finger, or difficulty breathing..."
-        className="mt-3 w-full rounded-xl border border-slate-300 bg-white p-3.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-      />
-
-      {voiceMessage && (
-        <p className="mt-2 rounded-lg bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
-          {voiceMessage}
-        </p>
-      )}
-
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
           {!isRecording ? (
             <button
               type="button"
               onClick={startVoiceInput}
               disabled={isTranscribing || isAssessing}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-[30px] border border-[#2D3B42]/15 bg-[#FDF1EE] px-5 py-3 text-sm font-semibold text-[#2D3B42] shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-[#fae2dc] disabled:opacity-50"
             >
               {isTranscribing ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <Loader2 className="h-4 w-4 animate-spin text-[#EF4623]" aria-hidden="true" />
               ) : (
-                <Mic className="h-4 w-4" aria-hidden="true" />
+                <Mic className="h-4 w-4 text-[#EF4623]" aria-hidden="true" />
               )}
               <span>{isTranscribing ? "Transcribing..." : "Voice Input"}</span>
             </button>
@@ -297,7 +303,7 @@ export function SymptomInput({
             <button
               type="button"
               onClick={stopVoiceInput}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
+              className="inline-flex items-center justify-center gap-2 rounded-[30px] bg-[#EF4623] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-[#d83a19]"
             >
               <Square className="h-4 w-4 fill-current" aria-hidden="true" />
               <span>Stop Recording</span>
@@ -308,12 +314,12 @@ export function SymptomInput({
         <button
           type="submit"
           disabled={!text.trim() || isAssessing}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+          className="inline-flex items-center justify-center gap-2.5 rounded-[30px] bg-[#2D3B42] px-7 py-3.5 text-base font-bold text-white shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-[#1f292e] disabled:cursor-not-allowed disabled:bg-[#2D3B42]/30 disabled:shadow-none"
         >
           {isAssessing ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : (
-            <Search className="h-4 w-4" aria-hidden="true" />
+            <Search className="h-4 w-4 text-[#EF4623]" aria-hidden="true" />
           )}
           <span>{isAssessing ? "Analysing..." : "Analyse Symptoms"}</span>
         </button>

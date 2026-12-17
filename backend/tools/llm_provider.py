@@ -245,6 +245,16 @@ def get_langchain_llm() -> BaseChatModel:
                 temperature=0.1,
                 timeout=15,
             )
+        if provider == "groq":
+            from langchain_openai import ChatOpenAI
+
+            return ChatOpenAI(
+                model=model,
+                api_key=api_key,
+                base_url="https://api.groq.com/openai/v1",
+                temperature=0.1,
+                timeout=15,
+            )
         if provider in {"google", "gemini"}:
             from langchain_google_genai import ChatGoogleGenerativeAI
 

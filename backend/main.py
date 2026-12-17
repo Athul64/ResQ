@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import AsyncIterator, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from agents.crew import list_agent_profiles
 from config import get_settings
 from graph.workflow import MEDICAL_DISCLAIMER, stream_assessment
+from tools.maps_search import geocode_location_osm, search_nearby_hospitals
 from tools.speech import transcribe_audio_bytes
 
 settings = get_settings()
@@ -99,6 +100,51 @@ async def assess_symptoms(payload: AssessRequest) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.get("/hospitals")
+async def nearby_hospitals(
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    q: Optional[str] = Query(default=None, min_length=1, max_length=200),
+) -> dict:
+    """Look up nearby hospitals via OpenStreetMap Overpass (with optional Nominatim geocoding)."""
+    resolved_lat = lat
+    resolved_lng = lng
+    location_label = ""
+
+    if (resolved_lat is None or resolved_lng is None) and q:
+        geo = await geocode_location_osm(q)
+        if geo is not None:
+            resolved_lat = geo["lat"]
+            resolved_lng = geo["lng"]
+            location_label = geo["display_name"]
+        else:
+            return {
+                "lat": None,
+                "lng": None,
+                "location_label": "",
+                "hospitals": [],
+                "message": "Could not locate that area on OpenStreetMap. Try a nearby city name or enable browser location.",
+            }
+
+    if resolved_lat is None or resolved_lng is None:
+        return {
+            "lat": None,
+            "lng": None,
+            "location_label": "",
+            "hospitals": [],
+            "message": "Provide coordinates or an area name to search OpenStreetMap.",
+        }
+
+    hospitals = await search_nearby_hospitals(lat=resolved_lat, lng=resolved_lng)
+    return {
+        "lat": resolved_lat,
+        "lng": resolved_lng,
+        "location_label": location_label,
+        "hospitals": hospitals,
+        "message": "",
+    }
 
 
 @app.post("/transcribe")

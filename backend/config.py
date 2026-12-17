@@ -20,8 +20,14 @@ def ensure_writable_crewai_env() -> None:
     needs_redirect = True
     if current_local:
         try:
-            probe = Path(current_local) / "crewai" / "credentials"
-            probe.mkdir(parents=True, exist_ok=True)
+            probe_dir = Path(current_local) / "crewai" / "credentials"
+            probe_dir.mkdir(parents=True, exist_ok=True)
+            probe_file = probe_dir / ".resq_probe"
+            probe_file.write_text("ok", encoding="utf-8")
+            probe_file.unlink(missing_ok=True)
+            secret_file = probe_dir / "secret.key"
+            if secret_file.exists():
+                secret_file.read_bytes()
             needs_redirect = False
         except OSError:
             needs_redirect = True

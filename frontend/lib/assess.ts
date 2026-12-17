@@ -32,7 +32,7 @@ export interface HospitalItem {
   lng: number;
   distance_km: number;
   address: string;
-  source?: "overpass" | "mock";
+  source?: "overpass" | "nominatim" | "mock";
   verified?: boolean;
 }
 
@@ -148,6 +148,34 @@ export async function streamAssessment(
       signal.removeEventListener("abort", onExternalAbort);
     }
   }
+}
+
+export interface NearbyHospitalsResponse {
+  lat: number | null;
+  lng: number | null;
+  location_label: string;
+  hospitals: HospitalItem[];
+  message?: string;
+}
+
+export async function fetchNearbyHospitals(params: {
+  lat?: number | null;
+  lng?: number | null;
+  query?: string;
+}): Promise<NearbyHospitalsResponse> {
+  const qs = new URLSearchParams();
+  if (params.lat !== undefined && params.lat !== null && params.lng !== undefined && params.lng !== null) {
+    qs.set("lat", String(params.lat));
+    qs.set("lng", String(params.lng));
+  } else if (params.query?.trim()) {
+    qs.set("q", params.query.trim());
+  }
+
+  const response = await fetch(`${API_BASE_URL}/hospitals?${qs.toString()}`);
+  if (!response.ok) {
+    throw new Error("Hospital lookup failed");
+  }
+  return (await response.json()) as NearbyHospitalsResponse;
 }
 
 export async function transcribeAudioBlob(
