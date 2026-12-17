@@ -1,6 +1,7 @@
 """Deterministic emergency red-flag detection independent of any LLM."""
 
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import re
 from typing import List, Pattern, Tuple
 
@@ -190,6 +191,42 @@ def _is_negated(text: str, match_start: int) -> bool:
     return bool(_NEGATION_PREFIX.search(prefix))
 
 
+_FUZZY_RED_FLAGS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("Chest pain", ("chest pain", "heart attack", "chest pressure", "chest tightness")),
+    ("Difficulty breathing", ("difficulty breathing", "cant breathe", "trouble breathing", "shortness of breath", "choking")),
+    ("Severe bleeding", ("severe bleeding", "heavy bleeding", "uncontrolled bleeding")),
+    ("Stroke warning signs", ("face drooping", "slurred speech", "arm weakness")),
+    ("Unconsciousness", ("unconscious", "unresponsive", "not waking up")),
+    ("Seizures", ("seizure", "seizures", "convulsion", "convulsions")),
+    ("Severe allergic reaction", ("anaphylaxis", "throat swelling", "allergic reaction")),
+    ("Suspected poisoning", ("poisoning", "swallowed poison", "overdose")),
+    ("Severe burns", ("severe burn", "severe burns", "chemical burn", "electrical burn")),
+    ("Suicidal intent or self-harm risk", ("suicidal", "suicide", "kill myself", "self harm")),
+)
+
+
+def _fuzzy_phrase_match(words: List[str], target_phrase: str) -> bool:
+    """Detect close misspellings (e.g. 'chest pian', 'cant brethe', 'unconcious')."""
+    target_tokens = target_phrase.split()
+    n = len(target_tokens)
+    if len(words) < n:
+        return False
+    for idx in range(len(words) - n + 1):
+        window = words[idx : idx + n]
+        # Skip if immediately negated
+        if idx > 0 and words[idx - 1] in {"no", "not", "without", "denies", "never"}:
+            continue
+        candidate = " ".join(window)
+        if SequenceMatcher(None, candidate, target_phrase).ratio() >= 0.84:
+            # Ensure individual tokens are also close so unrelated words don't trigger
+            if all(
+                SequenceMatcher(None, w, t).ratio() >= 0.72
+                for w, t in zip(window, target_tokens)
+            ):
+                return True
+    return False
+
+
 def detect_red_flags(text: str) -> List[str]:
     """Deterministically detect emergency red-flag categories from symptom text."""
     if not text or not text.strip():
@@ -206,4 +243,13 @@ def detect_red_flags(text: str) -> List[str]:
             if matched:
                 detected.append(rule.label)
                 break
+
+    # Fuzzy typo fallback for high-stress typing errors
+    words = re.findall(r"[a-z]+", text.lower())
+    for label, phrases in _FUZZY_RED_FLAGS:
+        if label in detected:
+            continue
+        if any(_fuzzy_phrase_match(words, phrase) for phrase in phrases):
+            detected.append(label)
+
     return detected

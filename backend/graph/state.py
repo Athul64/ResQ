@@ -21,6 +21,14 @@ class SymptomAnalysisResult(BaseModel):
     )
 
 
+class PatientContext(BaseModel):
+    """Optional high-risk patient context modifiers."""
+
+    age_group: Literal["adult", "child", "elderly"] = "adult"
+    pregnant: bool = False
+    conditions: List[str] = Field(default_factory=list)
+
+
 class UrgencyResult(BaseModel):
     """Urgency classification payload streamed to the frontend."""
 
@@ -30,6 +38,9 @@ class UrgencyResult(BaseModel):
     uncertainty: str = ""
     emergency_number: str = "112"
     bypassed_llm: bool = False
+    follow_up_questions: List[str] = Field(default_factory=list)
+    context_escalated: bool = False
+    trace: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class FirstAidSource(BaseModel):
@@ -62,6 +73,9 @@ class HospitalRecord(BaseModel):
     address: str = ""
     source: Literal["overpass", "nominatim", "mock"] = "mock"
     verified: bool = False
+    emergency_dept: bool = False
+    wheelchair: str = ""
+    operator_type: str = ""
 
 
 class ResQState(TypedDict, total=False):
@@ -71,6 +85,7 @@ class ResQState(TypedDict, total=False):
     raw_text: str
     lat: Optional[float]
     lng: Optional[float]
+    patient_context: Dict[str, Any]
 
     # Deterministic safety checks
     deterministic_red_flags: List[str]
@@ -86,5 +101,6 @@ class ResQState(TypedDict, total=False):
     # Diagnostics & execution trace
     crew_invoked: bool
     agents_trace: Annotated[List[str], operator.add]
+    pipeline_trace: Annotated[List[Dict[str, Any]], operator.add]
     errors: Annotated[List[str], operator.add]
     disclaimer: str

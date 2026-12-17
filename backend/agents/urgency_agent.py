@@ -35,12 +35,14 @@ URGENCY_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             "You are the {role}. Goal: {goal}\n{safety}\n"
-            "Classify urgency conservatively. If uncertain between two levels, choose the higher urgency.",
+            "Classify urgency conservatively. If uncertain between two levels, choose the higher urgency.\n"
+            "Also return follow_up_questions (list of 2 concise clarifying questions to help refine non-critical triage).",
         ),
         (
             "human",
             "Classify urgency for the following input.\n"
             "User input: {raw_text}\n"
+            "Patient context: {context_json}\n"
             "Structured symptoms: {symptom_json}\n"
             "Deterministic red flags: {red_flags}",
         ),
@@ -48,6 +50,7 @@ URGENCY_PROMPT = ChatPromptTemplate.from_messages(
 )
 
 _ALLOWED_LEVELS = {"critical", "urgent", "moderate", "mild"}
+_LEVEL_ORDER = {"mild": 0, "moderate": 1, "urgent": 2, "critical": 3}
 
 
 def build_urgency_crew_agent() -> Agent:
@@ -65,7 +68,58 @@ def build_urgency_crew_agent() -> Agent:
     )
 
 
-def _parse_urgency_json(raw_output: str, red_flags: List[str]) -> UrgencyResult:
+def _default_follow_up_questions(raw_text: str, symptom_analysis: Dict[str, Any]) -> List[str]:
+    questions: List[str] = []
+    if not symptom_analysis.get("duration"):
+        questions.append("When did these symptoms first start, and are they getting worse?")
+    if not symptom_analysis.get("severity_stated"):
+        questions.append("How severe is the discomfort right now (mild, moderate, or hard to tolerate)?")
+    if len(questions) < 2:
+        questions.append("Are there any additional symptoms like fever, dizziness, or trouble breathing?")
+    return questions[:3]
+
+
+def _apply_context_escalation(
+    level: UrgencyLevel,
+    raw_text: str,
+    patient_context: Optional[Dict[str, Any]],
+) -> tuple[UrgencyLevel, bool]:
+    """Escalate urgency conservatively for high-risk patient context."""
+    if not patient_context:
+        return level, False
+
+    lowered = raw_text.lower()
+    age_group = str(patient_context.get("age_group", "adult")).lower()
+    pregnant = bool(patient_context.get("pregnant", False))
+    conditions = {str(c).lower() for c in (patient_context.get("conditions") or [])}
+
+    should_escalate = False
+    if age_group == "elderly" and any(k in lowered for k in ("dizzy", "faint", "chest", "weak", "fall", "breath")):
+        should_escalate = True
+    if age_group == "child" and any(k in lowered for k in ("fever", "vomit", "dehydrat", "rash", "letharg", "burn")):
+        should_escalate = True
+    if pregnant and any(k in lowered for k in ("bleed", "dizzy", "faint", "headache", "swelling", "pain", "vomit")):
+        should_escalate = True
+    if ("heart_condition" in conditions or "heart" in conditions) and any(
+        k in lowered for k in ("chest", "dizzy", "palpitation", "faint", "sweat")
+    ):
+        should_escalate = True
+    if "asthma" in conditions and any(k in lowered for k in ("cough", "wheez", "breath", "tight")):
+        should_escalate = True
+
+    if should_escalate and _LEVEL_ORDER.get(level, 1) < _LEVEL_ORDER["urgent"]:
+        return "urgent", True
+    return level, False
+
+
+def _parse_urgency_json(
+    raw_output: str,
+    red_flags: List[str],
+    raw_text: str = "",
+    symptom_analysis: Optional[Dict[str, Any]] = None,
+    patient_context: Optional[Dict[str, Any]] = None,
+) -> UrgencyResult:
+    default_q = _default_follow_up_questions(raw_text, symptom_analysis or {})
     try:
         cleaned = raw_output.strip()
         if cleaned.startswith("```"):
@@ -77,14 +131,25 @@ def _parse_urgency_json(raw_output: str, red_flags: List[str]) -> UrgencyResult:
         level: UrgencyLevel = (
             level_raw if level_raw in _ALLOWED_LEVELS else "moderate"  # type: ignore[assignment]
         )
+        level, escalated = _apply_context_escalation(level, raw_text, patient_context)
         # Hard invariant: deterministic red flags can never be downgraded.
         if red_flags:
             level = "critical"
         message = str(data.get("message") or "").strip() or (
             "Please monitor symptoms closely and seek professional medical guidance."
         )
+        if escalated:
+            message = (
+                f"{message} Urgency was elevated to Urgent due to the selected high-risk patient context."
+            )
         uncertainty = str(data.get("uncertainty") or "").strip() or (
             "Preliminary automated guidance is not a clinical diagnosis."
+        )
+        raw_q = data.get("follow_up_questions")
+        follow_up = (
+            [str(q).strip() for q in raw_q if str(q).strip()][:3]
+            if isinstance(raw_q, list) and raw_q
+            else default_q
         )
         return UrgencyResult(
             level=level,
@@ -93,10 +158,16 @@ def _parse_urgency_json(raw_output: str, red_flags: List[str]) -> UrgencyResult:
             uncertainty=uncertainty,
             emergency_number="112",
             bypassed_llm=False,
+            follow_up_questions=[] if level == "critical" else follow_up,
+            context_escalated=escalated,
         )
     except Exception:
+        level_fb: UrgencyLevel = "critical" if red_flags else "moderate"
+        level_fb, escalated = _apply_context_escalation(level_fb, raw_text, patient_context)
+        if red_flags:
+            level_fb = "critical"
         return UrgencyResult(
-            level="critical" if red_flags else "moderate",
+            level=level_fb,
             message=(
                 "Call emergency services (112) immediately."
                 if red_flags
@@ -106,6 +177,8 @@ def _parse_urgency_json(raw_output: str, red_flags: List[str]) -> UrgencyResult:
             uncertainty="Automated assessment faced a parsing fallback; err on the side of caution.",
             emergency_number="112",
             bypassed_llm=False,
+            follow_up_questions=[] if red_flags else default_q,
+            context_escalated=escalated,
         )
 
 
@@ -113,6 +186,7 @@ def run_emergency_assessment(
     raw_text: str,
     symptom_analysis: Dict[str, Any],
     red_flags: List[str],
+    patient_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Classify urgency; critical red flags bypass LLM processing immediately."""
     if red_flags:
@@ -129,6 +203,8 @@ def run_emergency_assessment(
             ),
             emergency_number="112",
             bypassed_llm=True,
+            follow_up_questions=[],
+            context_escalated=False,
         ).model_dump()
 
     try:
@@ -137,6 +213,7 @@ def run_emergency_assessment(
             goal=URGENCY_AGENT_GOAL,
             safety=URGENCY_SAFETY_INSTRUCTIONS,
             raw_text=raw_text,
+            context_json=json.dumps(patient_context or {}),
             symptom_json=json.dumps(symptom_analysis),
             red_flags=json.dumps(red_flags),
         )
@@ -145,7 +222,7 @@ def run_emergency_assessment(
         agent = build_urgency_crew_agent()
         task = Task(
             description=prompt_text,
-            expected_output="Valid JSON object with keys level, message, and uncertainty.",
+            expected_output="Valid JSON object with keys level, message, uncertainty, and follow_up_questions.",
             agent=agent,
         )
         crew = Crew(
@@ -155,7 +232,13 @@ def run_emergency_assessment(
             verbose=False,
         )
         crew_result = crew.kickoff()
-        return _parse_urgency_json(str(crew_result), red_flags).model_dump()
+        return _parse_urgency_json(
+            str(crew_result),
+            red_flags,
+            raw_text=raw_text,
+            symptom_analysis=symptom_analysis,
+            patient_context=patient_context,
+        ).model_dump()
     except Exception:
         try:
             llm = get_langchain_llm()
@@ -164,11 +247,18 @@ def run_emergency_assessment(
                 goal=URGENCY_AGENT_GOAL,
                 safety=URGENCY_SAFETY_INSTRUCTIONS,
                 raw_text=raw_text,
+                context_json=json.dumps(patient_context or {}),
                 symptom_json=json.dumps(symptom_analysis),
                 red_flags=json.dumps(red_flags),
             )
             ai_msg = llm.invoke(messages)
-            return _parse_urgency_json(str(ai_msg.content), red_flags).model_dump()
+            return _parse_urgency_json(
+                str(ai_msg.content),
+                red_flags,
+                raw_text=raw_text,
+                symptom_analysis=symptom_analysis,
+                patient_context=patient_context,
+            ).model_dump()
         except Exception:
             return UrgencyResult(
                 level="urgent",
@@ -180,4 +270,5 @@ def run_emergency_assessment(
                 uncertainty="Fallback conservative classification applied due to assessment error.",
                 emergency_number="112",
                 bypassed_llm=False,
+                follow_up_questions=_default_follow_up_questions(raw_text, symptom_analysis),
             ).model_dump()

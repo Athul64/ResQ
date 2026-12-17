@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, MapPin, Mic, Search, Square } from "lucide-react";
-import { transcribeAudioBlob } from "@/lib/assess";
+import { transcribeAudioBlob, type PatientContext } from "@/lib/assess";
 
 interface SpeechRecognitionAlternative {
   transcript: string;
@@ -32,6 +32,13 @@ interface WindowWithSpeech extends Window {
   webkitSpeechRecognition?: new () => SpeechRecognitionLike;
 }
 
+const DEMO_SCENARIOS = [
+  { label: "Chest pain & sweating", text: "I have severe chest pain and sweating" },
+  { label: "Small burn on finger", text: "I touched a hot pan and got a small burn on my finger" },
+  { label: "Severe allergic swelling", text: "Throat swelling and trouble breathing after bee sting" },
+  { label: "Fainting / dizzy", text: "Person fainted and feels dizzy and weak" },
+];
+
 interface SymptomInputProps {
   text: string;
   onTextChange: (next: string) => void;
@@ -40,9 +47,12 @@ interface SymptomInputProps {
   locationState: {
     lat: number | null;
     lng: number | null;
-    status: "idle" | "locating" | "granted" | "denied" | "unsupported";
+    status: "idle" | "locating" | "granted" | "denied" | "unsupported" | "demo";
   };
   onRequestLocation: () => void;
+  onUseDemoLocation?: () => void;
+  context: PatientContext;
+  onContextChange: (next: PatientContext) => void;
 }
 
 export function SymptomInput({
@@ -52,6 +62,9 @@ export function SymptomInput({
   isAssessing,
   locationState,
   onRequestLocation,
+  onUseDemoLocation,
+  context,
+  onContextChange,
 }: SymptomInputProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -236,13 +249,23 @@ export function SymptomInput({
     onSubmit();
   };
 
+  const toggleCondition = (cond: string) => {
+    const exists = context.conditions.includes(cond);
+    onContextChange({
+      ...context,
+      conditions: exists
+        ? context.conditions.filter((c) => c !== cond)
+        : [...context.conditions, cond],
+    });
+  };
+
   return (
     <form
       onSubmit={handleFormSubmit}
-      className="animate-fade-up-delay flex w-full flex-col justify-between rounded-[2rem] border border-[#2D3B42]/10 bg-white/95 p-6 shadow-xl shadow-[#2D3B42]/5 sm:rounded-[2.5rem] sm:p-8"
+      className="animate-fade-up-delay flex w-full flex-col justify-between rounded-[2rem] border border-[#2D3B42]/10 bg-white/95 p-6 shadow-xl shadow-[#2D3B42]/5 sm:rounded-[2.5rem] sm:p-7"
     >
       <div className="flex flex-1 flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="symptom-textarea"
             className="text-base font-bold tracking-tight text-[#2D3B42] sm:text-lg"
@@ -253,37 +276,126 @@ export function SymptomInput({
             </span>
           </label>
 
-          <button
-            type="button"
-            onClick={onRequestLocation}
-            className="inline-flex items-center gap-2 rounded-[30px] border border-[#2D3B42]/15 bg-[#FDF1EE] px-3.5 py-1.5 text-xs font-semibold text-[#2D3B42] shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-[#f9e4de]"
-          >
-            <MapPin className="h-3.5 w-3.5 text-[#EF4623]" aria-hidden="true" />
-            {locationState.status === "granted" && "Location active"}
-            {locationState.status === "locating" && "Locating..."}
-            {locationState.status === "denied" && "Location denied (retry)"}
-            {locationState.status === "unsupported" && "Location unsupported"}
-            {locationState.status === "idle" && "Share location"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onRequestLocation}
+              className="inline-flex items-center gap-1.5 rounded-[30px] border border-[#2D3B42]/15 bg-[#FDF1EE] px-3.5 py-1.5 text-xs font-semibold text-[#2D3B42] shadow-lg shadow-[#EF4623]/20 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-[#f9e4de]"
+            >
+              <MapPin className="h-3.5 w-3.5 text-[#EF4623]" aria-hidden="true" />
+              {locationState.status === "granted" && "Location active"}
+              {locationState.status === "demo" && "Demo location (Kochi)"}
+              {locationState.status === "locating" && "Locating..."}
+              {locationState.status === "denied" && "Location denied (retry)"}
+              {locationState.status === "unsupported" && "Location unsupported"}
+              {locationState.status === "idle" && "Share location"}
+            </button>
+
+            {onUseDemoLocation &&
+              (locationState.status === "denied" ||
+                locationState.status === "unsupported" ||
+                locationState.status === "idle") && (
+                <button
+                  type="button"
+                  onClick={onUseDemoLocation}
+                  className="rounded-[30px] border border-[#EF4623]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#EF4623] hover:bg-[#FDF1EE]"
+                >
+                  Use Demo Location
+                </button>
+              )}
+          </div>
+        </div>
+
+        {/* Quick demo presets */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#2D3B42]/55">
+            Quick examples:
+          </span>
+          {DEMO_SCENARIOS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => onTextChange(preset.text)}
+              className="rounded-[30px] border border-[#2D3B42]/10 bg-[#FDF1EE]/80 px-3 py-1 text-xs font-medium text-[#2D3B42] transition-colors hover:border-[#EF4623]/40 hover:bg-[#FDF1EE]"
+            >
+              {preset.label}
+            </button>
+          ))}
         </div>
 
         <textarea
           id="symptom-textarea"
-          rows={5}
+          rows={4}
           value={text}
           onChange={(e) => onTextChange(e.target.value)}
           placeholder="Example: Severe chest pain and sweating, or small burn on finger, or difficulty breathing..."
-          className="mt-4 min-h-[160px] w-full flex-1 resize-none rounded-3xl border border-[#2D3B42]/15 bg-[#FDF1EE]/50 p-4 text-base leading-relaxed text-[#2D3B42] placeholder:text-[#2D3B42]/45 focus:border-[#EF4623] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#EF4623]/10 sm:p-5 sm:text-[18px]"
+          className="mt-3 min-h-[125px] w-full flex-1 resize-none rounded-3xl border border-[#2D3B42]/15 bg-[#FDF1EE]/50 p-4 text-base leading-relaxed text-[#2D3B42] placeholder:text-[#2D3B42]/45 focus:border-[#EF4623] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#EF4623]/10 sm:text-[18px]"
         />
 
+        {/* Optional Patient Context Modifiers */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#2D3B42]/55">
+            Context:
+          </span>
+          {(["adult", "child", "elderly"] as const).map((age) => (
+            <button
+              key={age}
+              type="button"
+              onClick={() => onContextChange({ ...context, age_group: age })}
+              className={`rounded-[30px] px-3 py-1 text-xs font-semibold capitalize transition-colors ${
+                context.age_group === age
+                  ? "bg-[#2D3B42] text-white"
+                  : "border border-[#2D3B42]/15 bg-white text-[#2D3B42] hover:bg-[#FDF1EE]"
+              }`}
+            >
+              {age}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() =>
+              onContextChange({ ...context, pregnant: !context.pregnant })
+            }
+            className={`rounded-[30px] px-3 py-1 text-xs font-semibold transition-colors ${
+              context.pregnant
+                ? "bg-[#EF4623] text-white"
+                : "border border-[#2D3B42]/15 bg-white text-[#2D3B42] hover:bg-[#FDF1EE]"
+            }`}
+          >
+            Pregnant
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleCondition("heart_condition")}
+            className={`rounded-[30px] px-3 py-1 text-xs font-semibold transition-colors ${
+              context.conditions.includes("heart_condition")
+                ? "bg-[#EF4623] text-white"
+                : "border border-[#2D3B42]/15 bg-white text-[#2D3B42] hover:bg-[#FDF1EE]"
+            }`}
+          >
+            Heart condition
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleCondition("asthma")}
+            className={`rounded-[30px] px-3 py-1 text-xs font-semibold transition-colors ${
+              context.conditions.includes("asthma")
+                ? "bg-[#EF4623] text-white"
+                : "border border-[#2D3B42]/15 bg-white text-[#2D3B42] hover:bg-[#FDF1EE]"
+            }`}
+          >
+            Asthma
+          </button>
+        </div>
+
         {voiceMessage && (
-          <p className="mt-3 rounded-2xl bg-[#FDF1EE] px-4 py-2 text-xs font-medium text-[#2D3B42] sm:text-sm">
+          <p className="mt-2.5 rounded-2xl bg-[#FDF1EE] px-4 py-2 text-xs font-medium text-[#2D3B42] sm:text-sm">
             {voiceMessage}
           </p>
         )}
       </div>
 
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           {!isRecording ? (
             <button

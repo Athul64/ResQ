@@ -24,6 +24,7 @@ export function HospitalList({
   onSearchArea,
 }: HospitalListProps) {
   const [areaQuery, setAreaQuery] = useState("");
+  const [emergencyOnly, setEmergencyOnly] = useState(false);
 
   const handleAreaSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,6 +35,10 @@ export function HospitalList({
   const hasMockOnly =
     hospitals.length > 0 &&
     hospitals.every((h) => h.source === "mock" || !h.verified);
+  const hasAnyEmergencyTag = hospitals.some((h) => h.emergency_dept);
+  const visibleHospitals = emergencyOnly
+    ? hospitals.filter((h) => h.emergency_dept)
+    : hospitals;
 
   return (
     <section className="animate-fade-up rounded-[2rem] border border-[#2D3B42]/10 bg-white p-6 shadow-sm sm:p-7">
@@ -76,6 +81,33 @@ export function HospitalList({
         </form>
       )}
 
+      {hasAnyEmergencyTag && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setEmergencyOnly(false)}
+            className={`rounded-[30px] px-3 py-1 text-xs font-semibold ${
+              !emergencyOnly
+                ? "bg-[#2D3B42] text-white"
+                : "border border-[#2D3B42]/15 bg-white text-[#2D3B42]"
+            }`}
+          >
+            All Hospitals ({hospitals.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setEmergencyOnly(true)}
+            className={`rounded-[30px] px-3 py-1 text-xs font-semibold ${
+              emergencyOnly
+                ? "bg-[#EF4623] text-white"
+                : "border border-[#2D3B42]/15 bg-white text-[#2D3B42]"
+            }`}
+          >
+            Emergency-Tagged
+          </button>
+        </div>
+      )}
+
       {locationLabel && (
         <p className="mt-2.5 text-xs text-[#2D3B42]/70">
           Showing OpenStreetMap results near:{" "}
@@ -102,9 +134,9 @@ export function HospitalList({
           </a>{" "}
           for emergency dispatch.
         </p>
-      ) : hasSearched && hospitals.length === 0 ? (
+      ) : hasSearched && visibleHospitals.length === 0 ? (
         <p className="mt-4 rounded-3xl bg-[#FDF1EE] p-4 text-sm text-[#2D3B42] sm:text-base">
-          No nearby hospitals were returned for your current coordinates. Call{" "}
+          No matching hospitals were returned for your filter/coordinates. Call{" "}
           <a href="tel:112" className="font-bold text-[#EF4623] underline">
             112
           </a>{" "}
@@ -112,7 +144,7 @@ export function HospitalList({
         </p>
       ) : (
         <ul className="mt-4 space-y-3.5">
-          {hospitals.map((hospital, idx) => {
+          {visibleHospitals.map((hospital, idx) => {
             const directionsUrl = `https://www.openstreetmap.org/directions?to=${hospital.lat},${hospital.lng}`;
             const hasVerifiedPhone = Boolean(
               hospital.verified && hospital.phone && hospital.phone.trim()
@@ -133,6 +165,11 @@ export function HospitalList({
                       {idx === 0 && (
                         <span className="rounded-[30px] bg-[#EF4623] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                           Nearest Hospital
+                        </span>
+                      )}
+                      {hospital.emergency_dept && (
+                        <span className="rounded-[30px] bg-[#2D3B42] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                          Emergency Dept
                         </span>
                       )}
                       <h3 className="text-base font-bold text-[#2D3B42]">

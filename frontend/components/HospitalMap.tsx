@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import dynamic from "next/dynamic";
 import { Map, Navigation } from "lucide-react";
 import type { HospitalItem } from "@/lib/assess";
@@ -26,6 +27,17 @@ export function HospitalMap({
   userLng,
   visible,
 }: HospitalMapProps) {
+  const [etaMinutes, setEtaMinutes] = useState<number | null>(null);
+  const [roadKm, setRoadKm] = useState<number | null>(null);
+
+  const handleRouteComputed = useCallback(
+    (eta: number | null, km: number | null) => {
+      setEtaMinutes(eta);
+      setRoadKm(km);
+    },
+    []
+  );
+
   if (!visible) return null;
 
   const nearest = hospitals[0] ?? null;
@@ -45,7 +57,10 @@ export function HospitalMap({
           <div className="flex flex-wrap items-center gap-2.5 rounded-[30px] bg-[#FDF1EE] px-4 py-1.5 text-xs font-semibold text-[#2D3B42]">
             <span>
               Nearest: <strong className="text-[#EF4623]">{nearest.name}</strong> (
-              {nearest.distance_km.toFixed(2)} km)
+              {etaMinutes !== null && roadKm !== null
+                ? `~${etaMinutes} min • ${roadKm} km road`
+                : `${nearest.distance_km.toFixed(2)} km`}
+              )
             </span>
             <a
               href={`https://www.openstreetmap.org/directions?to=${nearest.lat},${nearest.lng}`}
@@ -72,6 +87,7 @@ export function HospitalMap({
           hospitals={hospitals}
           userLat={userLat}
           userLng={userLng}
+          onRouteComputed={handleRouteComputed}
         />
       )}
     </section>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 
 from langchain_core.tools import tool
@@ -56,7 +57,7 @@ def retrieve_first_aid_docs(
 
         results = collection.query(
             query_texts=[clean_query],
-            n_results=min(top_k, total),
+            n_results=min(max(top_k * 2, 6), total),
             include=["documents", "metadatas", "distances"],
         )
     except Exception:
@@ -66,11 +67,18 @@ def retrieve_first_aid_docs(
     metas_batch = results.get("metadatas") or [[]]
     dists_batch = results.get("distances") or [[]]
 
+    query_terms = {
+        t for t in re.findall(r"[a-z0-9]+", clean_query.lower()) if len(t) > 2
+    }
+
     retrieved: List[Dict[str, Any]] = []
     for doc, meta, dist in zip(docs_batch[0], metas_batch[0], dists_batch[0]):
         similarity = 1.0 - float(dist) if dist is not None else 0.0
         if similarity < MIN_SIMILARITY_THRESHOLD:
             continue
+        doc_terms = set(re.findall(r"[a-z0-9]+", str(doc).lower()))
+        overlap = len(query_terms & doc_terms) / max(1, len(query_terms))
+        hybrid_score = round(similarity + (0.15 * overlap), 4)
         meta_dict = meta or {}
         retrieved.append(
             {
@@ -82,10 +90,12 @@ def retrieve_first_aid_docs(
                     meta_dict.get("review_status", "DRAFT - REQUIRES CLINICAL REVIEW")
                 ),
                 "similarity": round(similarity, 4),
+                "hybrid_score": hybrid_score,
             }
         )
 
-    return retrieved
+    retrieved.sort(key=lambda item: item["hybrid_score"], reverse=True)
+    return retrieved[:top_k]
 
 
 @tool

@@ -1,5 +1,19 @@
 export type UrgencyLevel = "critical" | "urgent" | "moderate" | "mild";
 
+export interface PatientContext {
+  age_group: "adult" | "child" | "elderly";
+  pregnant: boolean;
+  conditions: string[];
+}
+
+export interface TraceStep {
+  step: string;
+  label: string;
+  detail: string;
+  elapsed_ms: number;
+  status: "ok" | "critical" | "fallback";
+}
+
 export interface UrgencyData {
   level: UrgencyLevel;
   message: string;
@@ -8,6 +22,9 @@ export interface UrgencyData {
   emergency_number?: string;
   bypassed_llm?: boolean;
   disclaimer?: string;
+  follow_up_questions?: string[];
+  context_escalated?: boolean;
+  trace?: TraceStep[];
 }
 
 export interface FirstAidSource {
@@ -34,18 +51,30 @@ export interface HospitalItem {
   address: string;
   source?: "overpass" | "nominatim" | "mock";
   verified?: boolean;
+  emergency_dept?: boolean;
+  wheelchair?: string;
+  operator_type?: string;
 }
 
 export type StreamEvent =
   | { type: "urgency"; data: UrgencyData }
   | { type: "first_aid"; data: FirstAidData }
   | { type: "hospitals"; data: HospitalItem[] }
+  | { type: "trace"; data: TraceStep }
   | { type: "done"; data: null };
 
 export interface TranscribeResponse {
   text: string;
   available: boolean;
   provider: string;
+  message?: string;
+}
+
+export interface NearbyHospitalsResponse {
+  lat: number | null;
+  lng: number | null;
+  location_label: string;
+  hospitals: HospitalItem[];
   message?: string;
 }
 
@@ -56,11 +85,17 @@ export const BACKEND_FAILURE_MESSAGE =
   "Unable to complete the assessment. If this may be an emergency, call 112 now.";
 
 export async function streamAssessment(
-  params: { text: string; lat?: number | null; lng?: number | null },
+  params: {
+    text: string;
+    lat?: number | null;
+    lng?: number | null;
+    context?: PatientContext | null;
+  },
   callbacks: {
     onUrgency: (data: UrgencyData) => void;
     onFirstAid: (data: FirstAidData) => void;
     onHospitals: (data: HospitalItem[]) => void;
+    onTrace?: (step: TraceStep) => void;
     onDone: () => void;
     onError: (message: string) => void;
   },
@@ -86,6 +121,7 @@ export async function streamAssessment(
         text: params.text,
         lat: params.lat ?? null,
         lng: params.lng ?? null,
+        context: params.context ?? null,
       }),
       signal: controller.signal,
     });
@@ -99,6 +135,14 @@ export async function streamAssessment(
     const decoder = new TextDecoder();
     let buffer = "";
 
+    const dispatchEvent = (event: StreamEvent) => {
+      if (event.type === "urgency") callbacks.onUrgency(event.data);
+      else if (event.type === "first_aid") callbacks.onFirstAid(event.data);
+      else if (event.type === "hospitals") callbacks.onHospitals(event.data);
+      else if (event.type === "trace") callbacks.onTrace?.(event.data);
+      else if (event.type === "done") callbacks.onDone();
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -111,16 +155,7 @@ export async function streamAssessment(
         const trimmed = line.trim();
         if (!trimmed) continue;
         try {
-          const event = JSON.parse(trimmed) as StreamEvent;
-          if (event.type === "urgency") {
-            callbacks.onUrgency(event.data);
-          } else if (event.type === "first_aid") {
-            callbacks.onFirstAid(event.data);
-          } else if (event.type === "hospitals") {
-            callbacks.onHospitals(event.data);
-          } else if (event.type === "done") {
-            callbacks.onDone();
-          }
+          dispatchEvent(JSON.parse(trimmed) as StreamEvent);
         } catch {
           // Ignore malformed partial chunks cleanly
         }
@@ -129,11 +164,7 @@ export async function streamAssessment(
 
     if (buffer.trim()) {
       try {
-        const event = JSON.parse(buffer.trim()) as StreamEvent;
-        if (event.type === "urgency") callbacks.onUrgency(event.data);
-        else if (event.type === "first_aid") callbacks.onFirstAid(event.data);
-        else if (event.type === "hospitals") callbacks.onHospitals(event.data);
-        else if (event.type === "done") callbacks.onDone();
+        dispatchEvent(JSON.parse(buffer.trim()) as StreamEvent);
       } catch {
         // Ignore trailing malformed line
       }
@@ -150,21 +181,18 @@ export async function streamAssessment(
   }
 }
 
-export interface NearbyHospitalsResponse {
-  lat: number | null;
-  lng: number | null;
-  location_label: string;
-  hospitals: HospitalItem[];
-  message?: string;
-}
-
 export async function fetchNearbyHospitals(params: {
   lat?: number | null;
   lng?: number | null;
   query?: string;
 }): Promise<NearbyHospitalsResponse> {
   const qs = new URLSearchParams();
-  if (params.lat !== undefined && params.lat !== null && params.lng !== undefined && params.lng !== null) {
+  if (
+    params.lat !== undefined &&
+    params.lat !== null &&
+    params.lng !== undefined &&
+    params.lng !== null
+  ) {
     qs.set("lat", String(params.lat));
     qs.set("lng", String(params.lng));
   } else if (params.query?.trim()) {

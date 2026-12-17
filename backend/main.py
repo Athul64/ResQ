@@ -1,5 +1,3 @@
-"""FastAPI entrypoint for the ResQ emergency assistance backend."""
-
 from __future__ import annotations
 
 import json
@@ -12,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from agents.crew import list_agent_profiles
 from config import get_settings
+from graph.state import PatientContext
 from graph.workflow import MEDICAL_DISCLAIMER, stream_assessment
 from tools.maps_search import geocode_location_osm, search_nearby_hospitals
 from tools.speech import transcribe_audio_bytes
@@ -42,6 +41,7 @@ class AssessRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=4000, description="Symptom description.")
     lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
     lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    context: Optional[PatientContext] = None
 
 
 @app.get("/health")
@@ -72,6 +72,7 @@ async def assess_symptoms(payload: AssessRequest) -> StreamingResponse:
                 text=clean_text,
                 lat=payload.lat,
                 lng=payload.lng,
+                patient_context=payload.context.model_dump() if payload.context else None,
             ):
                 yield json.dumps(event) + "\n"
         except Exception:

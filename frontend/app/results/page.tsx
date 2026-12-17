@@ -1,13 +1,15 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
+  Cpu,
   HeartPulse,
   Loader2,
+  MessageSquarePlus,
   ShieldAlert,
 } from "lucide-react";
 import { EmergencyCallButton } from "@/components/EmergencyCallButton";
@@ -20,14 +22,20 @@ import {
   streamAssessment,
   type FirstAidData,
   type HospitalItem,
+  type PatientContext,
+  type TraceStep,
   type UrgencyData,
 } from "@/lib/assess";
 
 function ResultsContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const symptomText = (searchParams.get("text") || "").trim();
   const latParam = searchParams.get("lat");
   const lngParam = searchParams.get("lng");
+  const ageParam = searchParams.get("age");
+  const pregnantParam = searchParams.get("pregnant");
+  const condParam = searchParams.get("cond");
 
   const parsedLat =
     latParam !== null && latParam !== "" && !Number.isNaN(Number(latParam))
@@ -38,10 +46,23 @@ function ResultsContent() {
       ? Number(lngParam)
       : null;
 
+  const patientContext = useMemo<PatientContext>(() => {
+    const validAge =
+      ageParam === "child" || ageParam === "elderly" ? ageParam : "adult";
+    return {
+      age_group: validAge,
+      pregnant: pregnantParam === "1",
+      conditions: condParam
+        ? condParam.split(",").map((c) => c.trim()).filter(Boolean)
+        : [],
+    };
+  }, [ageParam, pregnantParam, condParam]);
+
   const [isAssessing, setIsAssessing] = useState(Boolean(symptomText));
   const [urgency, setUrgency] = useState<UrgencyData | null>(null);
   const [firstAid, setFirstAid] = useState<FirstAidData | null>(null);
   const [hospitals, setHospitals] = useState<HospitalItem[]>([]);
+  const [traceSteps, setTraceSteps] = useState<TraceStep[]>([]);
   const [hospitalsLoaded, setHospitalsLoaded] = useState(false);
   const [hospitalsLoading, setHospitalsLoading] = useState(false);
   const [userLat, setUserLat] = useState<number | null>(parsedLat);
@@ -51,6 +72,7 @@ function ResultsContent() {
     null
   );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [followUpNote, setFollowUpNote] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -74,6 +96,7 @@ function ResultsContent() {
     setUrgency(null);
     setFirstAid(null);
     setHospitals([]);
+    setTraceSteps([]);
     setHospitalsLoaded(false);
 
     void streamAssessment(
@@ -81,10 +104,14 @@ function ResultsContent() {
         text: symptomText,
         lat: parsedLat,
         lng: parsedLng,
+        context: patientContext,
       },
       {
         onUrgency: (data) => {
           setUrgency(data);
+          if (data.trace && data.trace.length > 0) {
+            setTraceSteps(data.trace);
+          }
         },
         onFirstAid: (data) => {
           setFirstAid(data);
@@ -92,6 +119,9 @@ function ResultsContent() {
         onHospitals: (data) => {
           setHospitals(data);
           setHospitalsLoaded(true);
+        },
+        onTrace: (step) => {
+          setTraceSteps((prev) => [...prev, step]);
         },
         onDone: () => {
           setIsAssessing(false);
@@ -109,7 +139,7 @@ function ResultsContent() {
     return () => {
       controller.abort();
     };
-  }, [symptomText, parsedLat, parsedLng]);
+  }, [symptomText, parsedLat, parsedLng, patientContext]);
 
   const handleAreaSearch = useCallback(async (query: string) => {
     setHospitalsLoading(true);
@@ -133,9 +163,17 @@ function ResultsContent() {
     }
   }, []);
 
+  const handleFollowUpRefine = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!followUpNote.trim()) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("text", `${symptomText}. Additional detail: ${followUpNote.trim()}`);
+    setFollowUpNote("");
+    router.push(`/results?${params.toString()}`);
+  };
+
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-white text-[#2D3B42]">
-      {/* Ambient Coral background blurs */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -top-28 -left-24 h-96 w-96 rounded-full bg-[#EF4623]/10 blur-[110px]"
@@ -215,10 +253,36 @@ function ResultsContent() {
                 className="h-4 w-4 animate-spin text-[#EF4623]"
                 aria-hidden="true"
               />
-              <span>Analysing &amp; streaming guidance...</span>
+              <span>Streaming guidance...</span>
             </div>
           )}
         </section>
+
+        {/* Live LangGraph + CrewAI + ChromaDB Pipeline Trace */}
+        {traceSteps.length > 0 && (
+          <section className="rounded-3xl border border-[#2D3B42]/10 bg-white px-5 py-4 shadow-sm">
+            <div className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2D3B42]/70">
+              <Cpu className="h-4 w-4 text-[#EF4623]" aria-hidden="true" />
+              <span>Live Multi-Agent Pipeline Trace</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {traceSteps.map((step, i) => (
+                <div
+                  key={`${step.step}-${i}`}
+                  className={`rounded-2xl border px-3.5 py-2 text-xs ${
+                    step.status === "critical"
+                      ? "border-red-300 bg-[#FDF1EE] text-red-900"
+                      : "border-[#2D3B42]/10 bg-[#FDF1EE]/50 text-[#2D3B42]"
+                  }`}
+                >
+                  <span className="font-bold">{step.label}</span>{" "}
+                  <span className="text-[#2D3B42]/60">({step.elapsed_ms} ms)</span>
+                  <p className="mt-0.5 text-[11px] text-[#2D3B42]/80">{step.detail}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {errorBanner && (
           <div
@@ -244,7 +308,41 @@ function ResultsContent() {
 
         {urgency && <UrgencyBanner urgency={urgency} />}
 
-        {/* First-Aid Remedies + Safety Notice */}
+        {/* Follow-up Clarifying Questions (Non-Critical Refinement) */}
+        {urgency &&
+          urgency.level !== "critical" &&
+          urgency.follow_up_questions &&
+          urgency.follow_up_questions.length > 0 && (
+            <section className="rounded-[2rem] border border-[#2D3B42]/10 bg-[#FDF1EE]/65 p-5 sm:p-6">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#2D3B42]">
+                <MessageSquarePlus className="h-4 w-4 text-[#EF4623]" aria-hidden="true" />
+                <span>Refine Assessment (Optional Clarifying Details)</span>
+              </div>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[#2D3B42]/85">
+                {urgency.follow_up_questions.map((q) => (
+                  <li key={q}>{q}</li>
+                ))}
+              </ul>
+              <form onSubmit={handleFollowUpRefine} className="mt-3 flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={followUpNote}
+                  onChange={(e) => setFollowUpNote(e.target.value)}
+                  placeholder="Add duration, severity, or extra details..."
+                  className="min-w-[220px] flex-1 rounded-[30px] border border-[#2D3B42]/15 bg-white px-4 py-2 text-sm text-[#2D3B42] focus:border-[#EF4623] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!followUpNote.trim() || isAssessing}
+                  className="rounded-[30px] bg-[#2D3B42] px-5 py-2 text-xs font-bold text-white shadow-lg shadow-[#EF4623]/20 hover:bg-[#1f292e] disabled:opacity-40"
+                >
+                  Re-assess
+                </button>
+              </form>
+            </section>
+          )}
+
+        {/* First-Aid Remedies */}
         {symptomText && !errorBanner && (
           <FirstAidSteps
             firstAid={firstAid}

@@ -141,6 +141,9 @@ async def search_nearby_hospitals(
                     "address": _format_osm_address(tags),
                     "source": "overpass",
                     "verified": True,
+                    "emergency_dept": str(tags.get("emergency", "")).lower() == "yes",
+                    "wheelchair": str(tags.get("wheelchair", "")).strip(),
+                    "operator_type": str(tags.get("operator:type", "")).strip(),
                 }
             )
 
@@ -208,6 +211,9 @@ async def search_nearby_hospitals(
                     "address": addr,
                     "source": "nominatim",
                     "verified": True,
+                    "emergency_dept": str(extratags.get("emergency", "")).lower() == "yes",
+                    "wheelchair": str(extratags.get("wheelchair", "")).strip(),
+                    "operator_type": str(extratags.get("operator:type", "")).strip(),
                 }
             )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from langgraph.graph import END, START, StateGraph
@@ -24,13 +25,29 @@ MEDICAL_DISCLAIMER = (
 
 async def red_flag_detection_node(state: ResQState) -> Dict[str, Any]:
     """Deterministically detect life-threatening red flags before any LLM call."""
+    t0 = time.perf_counter()
     raw_text = state.get("raw_text", "")
     flags = detect_red_flags(raw_text)
     is_critical = len(flags) > 0
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+
+    trace_entry = {
+        "step": "red_flag_detection",
+        "label": "Deterministic Red-Flag Rules",
+        "detail": (
+            f"Detected critical signs: {', '.join(flags)} (bypassing LLM intake)"
+            if is_critical
+            else "No critical red flags matched; routing to CrewAI agents"
+        ),
+        "elapsed_ms": elapsed_ms,
+        "status": "critical" if is_critical else "ok",
+    }
+
     update: Dict[str, Any] = {
         "deterministic_red_flags": flags,
         "is_critical_red_flag": is_critical,
         "agents_trace": ["red_flag_detection"],
+        "pipeline_trace": [trace_entry],
     }
     if is_critical:
         update["symptom_analysis"] = SymptomAnalysisResult(
@@ -53,15 +70,27 @@ def route_after_red_flags(state: ResQState) -> str:
 
 async def symptom_analysis_node(state: ResQState) -> Dict[str, Any]:
     """Run Symptom Analysis Agent (CrewAI + LangChain) for non-critical inputs."""
+    t0 = time.perf_counter()
     raw_text = state.get("raw_text", "")
     try:
         analysis = await asyncio.to_thread(run_symptom_analysis, raw_text)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "symptom_analysis": analysis,
             "crew_invoked": True,
             "agents_trace": ["symptom_analysis"],
+            "pipeline_trace": [
+                {
+                    "step": "symptom_analysis",
+                    "label": "CrewAI Symptom Analysis Agent",
+                    "detail": f"Extracted {len(analysis.get('symptoms', []))} symptom indicator(s)",
+                    "elapsed_ms": elapsed_ms,
+                    "status": "ok",
+                }
+            ],
         }
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "symptom_analysis": SymptomAnalysisResult(
                 summary=f"User reported: {raw_text[:200]}",
@@ -70,14 +99,25 @@ async def symptom_analysis_node(state: ResQState) -> Dict[str, Any]:
             ).model_dump(),
             "errors": [f"symptom_analysis: {exc}"],
             "agents_trace": ["symptom_analysis_fallback"],
+            "pipeline_trace": [
+                {
+                    "step": "symptom_analysis",
+                    "label": "Symptom Analysis Fallback",
+                    "detail": "Used safe raw-text fallback",
+                    "elapsed_ms": elapsed_ms,
+                    "status": "fallback",
+                }
+            ],
         }
 
 
 async def emergency_assessment_node(state: ResQState) -> Dict[str, Any]:
     """Classify urgency; deterministic critical red flags cannot be overridden."""
+    t0 = time.perf_counter()
     raw_text = state.get("raw_text", "")
     red_flags = list(state.get("deterministic_red_flags") or [])
     symptom_analysis = dict(state.get("symptom_analysis") or {})
+    patient_context = dict(state.get("patient_context") or {})
 
     try:
         urgency = await asyncio.to_thread(
@@ -85,6 +125,7 @@ async def emergency_assessment_node(state: ResQState) -> Dict[str, Any]:
             raw_text,
             symptom_analysis,
             red_flags,
+            patient_context,
         )
         # Hard safety guard: never allow any LLM output to downgrade a critical red flag.
         if red_flags:
@@ -93,13 +134,38 @@ async def emergency_assessment_node(state: ResQState) -> Dict[str, Any]:
             urgency["emergency_number"] = "112"
             urgency["bypassed_llm"] = True
 
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+        trace_entry = {
+            "step": "emergency_assessment",
+            "label": (
+                "Critical Red-Flag Fast Path"
+                if red_flags
+                else "CrewAI Emergency Assessment Agent"
+            ),
+            "detail": f"Classified urgency as {str(urgency.get('level', '')).upper()}",
+            "elapsed_ms": elapsed_ms,
+            "status": "critical" if red_flags else "ok",
+        }
+        prior_trace = list(state.get("pipeline_trace") or [])
+        urgency["trace"] = prior_trace + [trace_entry]
+
         return {
             "urgency": urgency,
             "crew_invoked": bool(state.get("crew_invoked", False) or not red_flags),
             "agents_trace": ["emergency_assessment"],
+            "pipeline_trace": [trace_entry],
         }
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         level = "critical" if red_flags else "urgent"
+        trace_entry = {
+            "step": "emergency_assessment",
+            "label": "Emergency Assessment Fallback",
+            "detail": f"Conservative {level.upper()} fallback",
+            "elapsed_ms": elapsed_ms,
+            "status": "fallback",
+        }
+        prior_trace = list(state.get("pipeline_trace") or [])
         return {
             "urgency": {
                 "level": level,
@@ -112,14 +178,19 @@ async def emergency_assessment_node(state: ResQState) -> Dict[str, Any]:
                 "uncertainty": "Fallback urgency emitted due to assessment error.",
                 "emergency_number": "112",
                 "bypassed_llm": bool(red_flags),
+                "follow_up_questions": [],
+                "context_escalated": False,
+                "trace": prior_trace + [trace_entry],
             },
             "errors": [f"emergency_assessment: {exc}"],
             "agents_trace": ["emergency_assessment_fallback"],
+            "pipeline_trace": [trace_entry],
         }
 
 
 async def first_aid_retrieval_node(state: ResQState) -> Dict[str, Any]:
     """Retrieve ChromaDB medical guidance and run First-Aid Agent."""
+    t0 = time.perf_counter()
     raw_text = state.get("raw_text", "")
     is_critical = bool(state.get("is_critical_red_flag", False))
 
@@ -131,13 +202,30 @@ async def first_aid_retrieval_node(state: ResQState) -> Dict[str, Any]:
             retrieved,
             is_critical,
         )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "retrieved_docs": retrieved,
             "first_aid": first_aid,
-            "crew_invoked": bool(state.get("crew_invoked", False) or (bool(retrieved) and not is_critical)),
+            "crew_invoked": bool(
+                state.get("crew_invoked", False) or (bool(retrieved) and not is_critical)
+            ),
             "agents_trace": ["first_aid_retrieval"],
+            "pipeline_trace": [
+                {
+                    "step": "first_aid_retrieval",
+                    "label": "ChromaDB + First-Aid Agent",
+                    "detail": (
+                        f"Grounded {len(first_aid.get('steps', []))} step(s) from {len(retrieved)} chunk(s)"
+                        if retrieved
+                        else "No relevant local doc matched; safe refusal issued"
+                    ),
+                    "elapsed_ms": elapsed_ms,
+                    "status": "ok" if retrieved else "fallback",
+                }
+            ],
         }
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "retrieved_docs": [],
             "first_aid": {
@@ -152,25 +240,59 @@ async def first_aid_retrieval_node(state: ResQState) -> Dict[str, Any]:
             },
             "errors": [f"first_aid_retrieval: {exc}"],
             "agents_trace": ["first_aid_retrieval_fallback"],
+            "pipeline_trace": [
+                {
+                    "step": "first_aid_retrieval",
+                    "label": "First-Aid Retrieval Fallback",
+                    "detail": "Unavailable right now",
+                    "elapsed_ms": elapsed_ms,
+                    "status": "fallback",
+                }
+            ],
         }
 
 
 async def hospital_search_node(state: ResQState) -> Dict[str, Any]:
     """Find nearby hospitals via Hospital Finder Agent (OpenStreetMap + fallback)."""
+    t0 = time.perf_counter()
     lat = state.get("lat")
     lng = state.get("lng")
 
     try:
         hospitals = await run_hospital_search(lat=lat, lng=lng, run_crew_summary=False)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "hospitals": hospitals,
             "agents_trace": ["hospital_search"],
+            "pipeline_trace": [
+                {
+                    "step": "hospital_search",
+                    "label": "OpenStreetMap Hospital Finder",
+                    "detail": (
+                        f"Located {len(hospitals)} nearby hospital(s)"
+                        if hospitals
+                        else "Awaiting location / area search"
+                    ),
+                    "elapsed_ms": elapsed_ms,
+                    "status": "ok",
+                }
+            ],
         }
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             "hospitals": [],
             "errors": [f"hospital_search: {exc}"],
             "agents_trace": ["hospital_search_fallback"],
+            "pipeline_trace": [
+                {
+                    "step": "hospital_search",
+                    "label": "Hospital Search Fallback",
+                    "detail": "Search skipped",
+                    "elapsed_ms": elapsed_ms,
+                    "status": "fallback",
+                }
+            ],
         }
 
 
@@ -222,16 +344,19 @@ async def stream_assessment(
     text: str,
     lat: Optional[float] = None,
     lng: Optional[float] = None,
+    patient_context: Optional[Dict[str, Any]] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """Execute the LangGraph workflow and yield streaming NDJSON event dicts."""
     initial_state: ResQState = {
         "raw_text": text,
         "lat": lat,
         "lng": lng,
+        "patient_context": patient_context or {},
         "deterministic_red_flags": [],
         "is_critical_red_flag": False,
         "crew_invoked": False,
         "agents_trace": [],
+        "pipeline_trace": [],
         "errors": [],
         "disclaimer": MEDICAL_DISCLAIMER,
     }
@@ -251,10 +376,14 @@ async def stream_assessment(
             first_aid_payload = dict(update["first_aid_retrieval"].get("first_aid") or {})
             first_aid_sent = True
             yield {"type": "first_aid", "data": first_aid_payload}
+            for step in update["first_aid_retrieval"].get("pipeline_trace") or []:
+                yield {"type": "trace", "data": step}
 
         if "hospital_search" in update and not hospitals_sent:
             hospitals_payload = list(update["hospital_search"].get("hospitals") or [])
             hospitals_sent = True
             yield {"type": "hospitals", "data": hospitals_payload}
+            for step in update["hospital_search"].get("pipeline_trace") or []:
+                yield {"type": "trace", "data": step}
 
     yield {"type": "done", "data": None}

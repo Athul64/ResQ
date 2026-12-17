@@ -6,13 +6,25 @@ import { useRouter } from "next/navigation";
 import { HeartPulse, MapPin, ShieldAlert } from "lucide-react";
 import { EmergencyCallButton } from "@/components/EmergencyCallButton";
 import { SymptomInput } from "@/components/SymptomInput";
+import type { PatientContext } from "@/lib/assess";
 
-type LocationStatus = "idle" | "locating" | "granted" | "denied" | "unsupported";
+type LocationStatus =
+  | "idle"
+  | "locating"
+  | "granted"
+  | "denied"
+  | "unsupported"
+  | "demo";
 
 export default function HomePage() {
   const router = useRouter();
   const [text, setText] = useState("");
   const [isNavigating, setIsNavigating] = useState(false);
+  const [context, setContext] = useState<PatientContext>({
+    age_group: "adult",
+    pregnant: false,
+    conditions: [],
+  });
 
   const [locationState, setLocationState] = useState<{
     lat: number | null;
@@ -45,6 +57,14 @@ export default function HomePage() {
     );
   }, []);
 
+  const handleUseDemoLocation = useCallback(() => {
+    setLocationState({
+      lat: 9.9679,
+      lng: 76.2444,
+      status: "demo",
+    });
+  }, []);
+
   useEffect(() => {
     requestLocation();
   }, [requestLocation]);
@@ -59,6 +79,11 @@ export default function HomePage() {
     if (locationState.lat !== null && locationState.lng !== null) {
       params.set("lat", String(locationState.lat));
       params.set("lng", String(locationState.lng));
+    }
+    params.set("age", context.age_group);
+    if (context.pregnant) params.set("pregnant", "1");
+    if (context.conditions.length > 0) {
+      params.set("cond", context.conditions.join(","));
     }
     router.push(`/results?${params.toString()}`);
   };
@@ -163,6 +188,9 @@ export default function HomePage() {
               isAssessing={isNavigating}
               locationState={locationState}
               onRequestLocation={requestLocation}
+              onUseDemoLocation={handleUseDemoLocation}
+              context={context}
+              onContextChange={setContext}
             />
           </div>
         </section>

@@ -1,7 +1,7 @@
 "use client";
 
 import "leaflet/dist/leaflet.css";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import L from "leaflet";
 import {
   MapContainer,
@@ -17,6 +17,7 @@ interface HospitalMapClientProps {
   hospitals: HospitalItem[];
   userLat: number | null;
   userLng: number | null;
+  onRouteComputed?: (etaMinutes: number | null, roadKm: number | null) => void;
 }
 
 const userIcon = L.divIcon({
@@ -44,7 +45,11 @@ function MapViewportController({
   hospitals,
   userLat,
   userLng,
-}: HospitalMapClientProps) {
+}: {
+  hospitals: HospitalItem[];
+  userLat: number | null;
+  userLng: number | null;
+}) {
   const map = useMap();
 
   useEffect(() => {
@@ -70,10 +75,58 @@ export default function HospitalMapClient({
   hospitals,
   userLat,
   userLng,
+  onRouteComputed,
 }: HospitalMapClientProps) {
   const nearest = hospitals[0] ?? null;
   const centerLat = userLat ?? nearest?.lat ?? 10.0;
   const centerLng = userLng ?? nearest?.lng ?? 76.0;
+  const [roadRoute, setRoadRoute] = useState<[number, number][] | null>(null);
+
+  useEffect(() => {
+    if (userLat === null || userLng === null || !nearest) {
+      setRoadRoute(null);
+      onRouteComputed?.(null, null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+
+    const fetchOsrm = async () => {
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${userLng},${userLat};${nearest.lng},${nearest.lat}?overview=full&geometries=geojson`;
+        const resp = await fetch(url, { signal: controller.signal });
+        if (!resp.ok) throw new Error("OSRM failed");
+        const data = (await resp.json()) as {
+          routes?: Array<{
+            duration: number;
+            distance: number;
+            geometry?: { coordinates?: [number, number][] };
+          }>;
+        };
+        const route = data.routes?.[0];
+        const coords = route?.geometry?.coordinates;
+        if (route && coords && coords.length > 1) {
+          setRoadRoute(coords.map(([lon, lat]) => [lat, lon]));
+          onRouteComputed?.(
+            Math.max(1, Math.round(route.duration / 60)),
+            Math.round((route.distance / 1000) * 10) / 10
+          );
+          return;
+        }
+      } catch {
+        // Fall back silently to straight dashed line
+      }
+      setRoadRoute(null);
+      onRouteComputed?.(null, null);
+    };
+
+    void fetchOsrm();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [userLat, userLng, nearest, onRouteComputed]);
 
   return (
     <div className="h-64 w-full overflow-hidden rounded-3xl border border-[#2D3B42]/10 sm:h-72 lg:h-80">
@@ -96,15 +149,17 @@ export default function HospitalMapClient({
 
         {userLat !== null && userLng !== null && nearest && (
           <Polyline
-            positions={[
-              [userLat, userLng],
-              [nearest.lat, nearest.lng],
-            ]}
+            positions={
+              roadRoute ?? [
+                [userLat, userLng],
+                [nearest.lat, nearest.lng],
+              ]
+            }
             pathOptions={{
               color: "#EF4623",
-              weight: 3,
-              dashArray: "6 6",
-              opacity: 0.85,
+              weight: roadRoute ? 4 : 3,
+              dashArray: roadRoute ? undefined : "6 6",
+              opacity: 0.9,
             }}
           />
         )}
